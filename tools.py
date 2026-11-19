@@ -54,10 +54,41 @@ def _eval_node(node: ast.AST) -> float:
     Allowed: numbers, + - * / // % **, unary + and -, and the functions in _FUNCTIONS.
     Anything else (names, attributes, strings, imports...) must raise ValueError.
     """
-    # TODO 1.3: evaluate the node. Handle ast.Constant, ast.BinOp, ast.UnaryOp and ast.Call; reject everything else.
-    # HINT: for ast.BinOp use _BIN_OPS[type(node.op)](_eval_node(node.left), _eval_node(node.right))
-    # HINT: for ast.Call check that node.func is an ast.Name whose id is in _FUNCTIONS
-    raise NotImplementedError("TODO 1.3 (see the comment above)")
+    # 1. Numbers (integers and floats only; reject strings and booleans)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return node.value
+        raise ValueError(f"Unsupported literal: {node.value!r}")
+
+    # 2. Binary operations (+, -, *, /, //, %, **)
+    if isinstance(node, ast.BinOp):
+        op_type = type(node.op)
+        if op_type not in _BIN_OPS:
+            raise ValueError(f"Unsupported binary operator: {op_type.__name__}")
+        left = _eval_node(node.left)
+        right = _eval_node(node.right)
+        return _BIN_OPS[op_type](left, right)
+
+    # 3. Unary operations (+x, -x)
+    if isinstance(node, ast.UnaryOp):
+        op_type = type(node.op)
+        if op_type not in _UNARY_OPS:
+            raise ValueError(f"Unsupported unary operator: {op_type.__name__}")
+        operand = _eval_node(node.operand)
+        return _UNARY_OPS[op_type](operand)
+
+    # 4. Whitelisted function calls (round, min, max, abs, sqrt)
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name) or node.func.id not in _FUNCTIONS:
+            func_name = getattr(node.func, "id", getattr(node.func, "attr", type(node.func).__name__))
+            raise ValueError(f"Unsupported function call: {func_name}")
+        if node.keywords:
+            raise ValueError("Keyword arguments are not supported")
+        args = [_eval_node(arg) for arg in node.args]
+        return _FUNCTIONS[node.func.id](*args)
+
+    # 5. Reject anything else (variables like 'a', attributes like 'obj.x', etc.)
+    raise ValueError(f"Unsupported expression: {type(node).__name__}")
 
 
 def calculator(expression: str) -> str:
