@@ -91,10 +91,42 @@ def parse_step(text: str) -> Step:
       * Otherwise, if 'Final Answer:' appears, step.final_answer = the text after it (first line only).
       * If there is neither an action nor a final answer, raise ParseError.
     """
-    # TODO 1.4: implement the rules above. Regular expressions (re.search) make this short.
-    # HINT: re.search(r"Action\s*:\s*([A-Za-z_]\w*)", text) finds the tool name
-    # HINT: compare match.start() of the action and of the final answer to know which comes first
-    raise NotImplementedError("TODO 1.4 (see the comment above)")
+    # 1. Extract Thought (if present) up to Action, Final Answer, or end of string
+    thought_match = re.search(r"Thought\s*:\s*(.*?)(?=(?:Action|Final Answer)\s*:|$)", text, re.DOTALL | re.IGNORECASE)
+    thought = thought_match.group(1).strip() if thought_match else ""
+
+    # 2. Locate Action and Final Answer matches
+    action_match = re.search(r"Action\s*:\s*([A-Za-z_]\w*)", text)
+    final_match = re.search(r"Final Answer\s*:\s*(.*)", text)
+
+    action_pos = action_match.start() if action_match else float("inf")
+    final_pos = final_match.start() if final_match else float("inf")
+
+    # 3. Neither found -> format violation
+    if action_pos == float("inf") and final_pos == float("inf"):
+        raise ParseError(f"Neither Action nor Final Answer found in: {text!r}")
+
+    # 4. Action came first
+    if action_pos < final_pos:
+        action = action_match.group(1).strip()
+
+        # Search for Action Input in the text after Action:
+        after_action = text[action_match.end():]
+        if final_match:
+            after_action = text[action_match.end():final_match.start()]
+
+        input_match = re.search(r"Action Input\s*:\s*(.*)", after_action, re.DOTALL)
+        if input_match:
+            action_input = _parse_json_object(input_match.group(1))
+        else:
+            action_input = {}
+
+        return Step(thought=thought, action=action, action_input=action_input)
+
+    # 5. Final Answer came first
+    raw_answer = final_match.group(1).strip()
+    final_answer = raw_answer.splitlines()[0].strip() if raw_answer else ""
+    return Step(thought=thought, final_answer=final_answer)
 
 
 # ---------------------------------------------------------------- the agent
@@ -145,10 +177,51 @@ class ReActAgent:
         """
         result = AgentResult(question=question, answer=None)
         start = time.perf_counter()
-        # TODO 1.5: implement the loop described in the docstring.
-        # HINT: messages = [{"role": "system", ...}, {"role": "user", "content": f"Question: {question}"}]
-        # HINT: reply = self.llm.chat(messages, stop=["Observation:"]); then append {"role": "assistant", "content": reply}
-        raise NotImplementedError("TODO 1.5 (see the comment above)")
+
+        messages = [
+            {"role": "system", "content": self.system_prompt},
+            {"role": "user", "content": f"Question: {question}"},
+        ]
+
+        for _ in range(self.max_steps):
+            reply = self.llm.chat(messages, stop=["Observation:"])
+            messages.append({"role": "assistant", "content": reply})
+            self.log(f"\n{reply}")
+
+            try:
+                step = parse_step(reply)
+            except ParseError:
+                self.log("Format error, sending reminder.")
+                messages.append({"role": "user", "content": FORMAT_REMINDER})
+                result.steps.append({
+                    "thought": "",
+                    "action": None,
+                    "input": None,
+                    "observation": FORMAT_REMINDER,
+                })
+                continue
+
+            if step.final_answer is not None:
+                result.answer = step.final_answer
+                result.steps.append({
+                    "thought": step.thought,
+                    "action": None,
+                    "input": None,
+                    "observation": step.final_answer,
+                })
+                break
+
+            result.tool_calls += 1
+            obs = self.call_tool(step.action, step.action_input)
+            self.log(f"Observation: {obs}")
+            messages.append({"role": "user", "content": f"Observation: {obs}"})
+            result.steps.append({
+                "thought": step.thought,
+                "action": step.action,
+                "input": step.action_input,
+                "observation": obs,
+            })
+
         result.seconds = round(time.perf_counter() - start, 2)
         return result
 
