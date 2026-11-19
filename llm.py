@@ -1,4 +1,14 @@
-"""A small wrapper around a Hugging Face chat model using OpenVINO (DP4A on Intel Iris Xe)."""
+"""Updated lightweight wrapper around Hugging Face chat models using OpenVINO, 
+with GPU acceleration through DP4A on supported Intel Iris Xe and Arc integrated GPUs.
+
+The wrapper automatically prefers GPU execution on compatible Intel systems 
+(including supported 11th-generation and newer processors), 
+provided the integrated GPU, graphics driver, and OpenVINO runtime support the required capabilities.
+
+Intel Core Ultra systems with integrated Arc graphics also support DP4A acceleration. 
+However, standard Core Ultra integrated Arc GPUs do not support XMX matrix multiplication. 
+XMX is available on supported discrete Intel Arc GPUs."""
+
 from __future__ import annotations
 
 import time
